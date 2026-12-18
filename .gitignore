@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+
+# Private keys (regenerate with scripts/gen_keys.py)
+keys/
+
+# Dependencies and builds
+third_party/
+target/
+
+# Raw runs and logs (only the aggregated CSVs are tracked)
+*.log
+results/*
+!results/agg.csv
+!results/agg_runs.csv
+!results/bench_sign.csv
+
+# LaTeX
+*.aux
+*.fdb_latexmk
+*.fls
+*.nav
+*.out
+*.snm
+*.toc
+*.bak*
+
+.claude/

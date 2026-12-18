@@ -1,0 +1,26 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": [
+    "src",
+    "tests",
+    "experiments",
+    "analysis",
+    "scripts",
+    "demo"
+  ],
+  "exclude": [
+    "third_party",
+    "results",
+    "**/__pycache__"
+  ],
+  "typeCheckingMode": "standard",
+  "extraPaths": [
+    "src",
+    "experiments",
+    "scripts",
+    "/usr/local/lib/python3.10/dist-packages/mininet_wifi-2.7-py3.10.egg",
+    "/usr/local/lib/python3.10/dist-packages",
+    "/usr/lib/python3/dist-packages"
+  ]
+}
