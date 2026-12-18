@@ -1,0 +1,5 @@
+scheme,pk_B,sig_B,sign_med_us,sign_p95_us,verify_med_us,verify_p95_us,signed_rreq_B,ip_fragments
+ML-DSA-44,1312,2420,62.0,152.4,29.1,30.3,2448,2
+ML-DSA-65,1952,3309,102.2,258.6,47.9,49.8,3337,3
+ML-DSA-87,2592,4627,125.6,278.2,70.4,73.0,4655,4
+ECDSA-P256,33,72,41.6,43.9,80.3,83.2,100,1
