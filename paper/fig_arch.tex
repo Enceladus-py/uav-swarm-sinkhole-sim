@@ -1,0 +1,55 @@
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usetikzlibrary{arrows.meta,positioning,calc,fit}
+\definecolor{acc}{HTML}{C0392B}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm,font=\fontsize{7}{8}\selectfont,
+ box/.style={draw=black,fill=black!6,rounded corners=1pt,align=center,inner sep=2pt,line width=0.4pt},
+ hw/.style={box,fill=black!18},
+ ctl/.style={-{Stealth[length=4pt,width=3pt]},line width=0.5pt},
+ dat/.style={-{Stealth[length=4pt,width=3pt]},line width=0.5pt,dash pattern=on 3pt off 2pt},
+ ovh/.style={-{Stealth[length=4pt,width=3pt]},line width=0.7pt,dash pattern=on 0.8pt off 1.6pt},
+ uav/.style={circle,draw=black,fill=black!6,minimum size=0.55cm,inner sep=0pt,line width=0.4pt},
+ lab/.style={fill=white,inner sep=0.8pt}]
+% node frame
+\draw[line width=0.5pt,rounded corners=2pt] (0,3.45) rectangle (8.8,9.75);
+\node[fill=white,inner sep=1.5pt,anchor=west] at (0.2,9.75) {\bfseries UAV node (network namespace)};
+% daemon with signer
+\node[box,minimum width=8.4cm,minimum height=1.55cm,anchor=south west] (dm) at (0.2,8.0) {};
+\node[anchor=west,align=left] at (0.3,8.8) {\bfseries AODV daemon\\[1pt]user space, UDP 654\\[1pt]RREQ/RREP/RERR/HELLO};
+\node[hw,minimum width=3.9cm,minimum height=1.25cm,anchor=south east] (sg) at (8.5,8.15) {\bfseries Signer\\none/ECDSA/ML-DSA-44/65/87\\liboqs; sign on TX, verify on RX};
+% watchdog, kernel
+\node[box,minimum width=3.6cm,minimum height=1.7cm,anchor=south west] (wd) at (0.2,5.3) {\bfseries Trust watchdog\\S/F per 1\,s window\\$T\leftarrow\alpha T+(1-\alpha)F/S$\\gates; blacklist};
+\node[box,minimum width=3.6cm,minimum height=1.7cm,anchor=south east] (kr) at (8.6,5.3) {\bfseries Kernel routing\\IP forwarding\\(data plane)\\daemon installs /32 routes};
+% interfaces
+\node[hw,minimum width=3.4cm,minimum height=0.75cm,anchor=south west] (mon) at (0.2,3.65) {\bfseries mon0\\monitor interface};
+\node[hw,minimum width=4.2cm,minimum height=0.75cm,anchor=south east] (wl) at (8.6,3.65) {\bfseries wlan0\\802.11 IBSS, 6\,Mbps};
+% arrows inside
+\draw[ctl] (wd.north west |- wd.north) ++(0.9,0) coordinate (a) -- node[lab,pos=0.55,anchor=west,xshift=1pt] {blacklist} (a |- dm.south);
+\draw[ctl] (6.8,8.0) -- node[lab,pos=0.5,anchor=west,xshift=1pt] {routes} (6.8,7.0);
+\draw[dat] (6.8,5.3) -- (6.8,4.4);
+\draw[ctl,<->] (4.4,4.4) -- node[lab,sloped,pos=0.5] {UDP ctrl + \texttt{iw} feedback} (4.4,8.0);
+\draw[ovh] (mon.north) -- node[lab,pos=0.5,anchor=west,xshift=1pt] {overheard} (mon.north |- wd.south);
+% medium
+\node[box,fill=black!12,minimum width=8.8cm,minimum height=0.7cm,anchor=south west] (md) at (0,2.35) {\bfseries Shared emulated medium\\\texttt{mac80211\_hwsim} + wmediumd (overhear patch)};
+\draw[ctl,<->] (6.8,3.65) -- (6.8,3.05);
+\draw[ovh] (1.9,3.05) -- (1.9,3.65);
+% swarm
+\node[uav] (S) at (0.5,1.2) {S};
+\node[uav,draw=acc,fill=acc!15,line width=0.8pt] (A) at (2.5,1.85) {\color{acc}\bfseries A};
+\node[uav] (R1) at (2.5,0.45) {R};
+\node[uav] (R2) at (5.0,0.8) {R};
+\node[uav,shape=rectangle,rounded corners=2pt,minimum width=1cm,minimum height=0.55cm] (G) at (7.7,1.2) {GCS};
+\draw[dat,draw=acc] (S) -- node[pos=0.55,above,sloped,inner sep=1pt,text=acc] {\scriptsize data} (A);
+\node[text=acc,font=\bfseries] at (2.95,1.55) {$\times$};
+\draw[ctl,draw=acc,line width=0.7pt] (A) to[bend right=35] node[pos=0.5,above left,inner sep=1pt,text=acc] {\scriptsize forged RREP} (S);
+\draw[ovh] (S) to[bend right=25] node[pos=0.6,below right,inner sep=0pt] {\scriptsize watchdog} (A);
+\draw[dat] (S) -- (R1); \draw[dat] (R1) -- (R2); \draw[dat] (R2) -- node[pos=0.45,below,sloped,inner sep=2pt] {\scriptsize after blacklist} (G);
+\node[anchor=west,align=left,text=acc] at (3.0,1.95) {\bfseries Attacker: forged RREP (seq$+$100, hop 1);\\drops via iptables mangle PREROUTING};
+\draw[ctl] (0.2,-0.5) -- ++(0.5,0) node[right,inner sep=2pt] {control};
+\draw[dat] (2.0,-0.5) -- ++(0.5,0) node[right,inner sep=2pt] {data};
+\draw[ovh] (3.4,-0.5) -- ++(0.5,0) node[right,inner sep=2pt] {overhearing};
+\node[anchor=west,inner sep=2pt,text=acc] at (5.6,-0.5) {\textbf{red}: attacker};
+\end{tikzpicture}
+\end{document}

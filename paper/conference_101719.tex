@@ -1,0 +1,324 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+
+\begin{document}
+
+\title{Sinkhole Attack Detection in UAV Swarms via ML-DSA and Local Trust Models}
+
+\author{\IEEEauthorblockN{Berat Dalsuna}
+\IEEEauthorblockA{\textit{Department of Computer Engineering} \\
+\textit{Bo\u{g}azi\c{c}i University}\\
+Istanbul, T\"urkiye}
+}
+
+\maketitle
+
+\begin{abstract}
+Unmanned aerial vehicle (UAV) swarms communicate over flying ad hoc networks (FANETs) that depend on cooperative multi-hop routing protocols such as AODV, which are vulnerable to routing attacks. Recent work protects these networks with post-quantum digital signatures, but a signature only proves who sent a message, not that the sender behaves honestly. An authenticated insider that holds valid keys can still advertise false routes and mount a Sinkhole attack. This paper proposes a defense-in-depth architecture that signs AODV control messages with the post-quantum ML-DSA algorithm and runs a lightweight, decentralized local trust model that scores each neighbor by its observed packet forwarding behavior. The system is evaluated in Mininet-WiFi, with real liboqs ML-DSA signing executed on emulated UAV nodes. We measure the overhead of ML-DSA relative to ECDSA, its effect on packet delivery ratio (PDR), latency and routing overhead under mobility, and whether it slows the isolation of the attacker. A microbenchmark shows that ML-DSA verification is faster than ECDSA verification, but its 2.4--4.6~kB signatures split every signed AODV control message into two to four IP fragments. In 360 runs (five seeds), ML-DSA raises routing overhead 25 to 53 times over ECDSA in the static swarm and lowers the PDR by 0.06 to 0.15 under mobility. The first node blacklists the attacker at a median of 5.1 to 5.2~s, but 42 of 200 attack runs take longer than 6~s (up to 72~s), mostly under mobility. False positives are rare (mean below 0.01). With trust, the static black-hole PDR rises from 0.18 to 0.59, and ML-DSA-65 (0.75) does not differ significantly from ECDSA (0.63).
+\end{abstract}
+
+\begin{IEEEkeywords}
+UAV swarms, FANET, AODV, sinkhole attack, post-quantum cryptography, ML-DSA, trust model, Mininet-WiFi
+\end{IEEEkeywords}
+
+\section{Introduction}
+UAV swarms are increasingly used for surveillance, disaster response and delivery missions. Their nodes form a flying ad hoc network (FANET) without fixed infrastructure, in which every UAV both generates traffic and relays packets for others \cite{bekmezci2013}. Because the topology changes quickly, FANETs commonly use reactive routing protocols such as Ad hoc On-Demand Distance Vector (AODV) \cite{rfc3561}, where routes are discovered on demand through Route Request (RREQ) and Route Reply (RREP) messages.
+
+AODV assumes that nodes report routes honestly. A malicious node can reply to an RREQ with a forged RREP that advertises a very fresh route (a high destination sequence number) or an unusually short hop count. Neighbors then prefer the attacker as next hop, and traffic converges on it. This is a \emph{Sinkhole} attack. Once traffic is attracted, the attacker can drop all packets (a black hole) or drop them selectively (a gray hole), which severely degrades network performance \cite{talukdar2021}.
+
+Two families of countermeasures exist. Cryptographic approaches sign routing messages so that identities cannot be spoofed. Behavioral approaches, such as intrusion detection systems and trust models, observe how nodes actually forward packets. Cryptographic protection must also anticipate quantum computers: Shor's algorithm \cite{shor1997} breaks the elliptic-curve signatures (e.g., ECDSA) used today, and NIST has therefore standardized the lattice-based Module-Lattice-Based Digital Signature Algorithm (ML-DSA) in FIPS 204 \cite{fips204}.
+
+However, authentication is not the same as honesty. A UAV that has been captured or compromised still owns valid ML-DSA keys, so its forged RREPs carry valid signatures. Post-quantum authentication alone therefore cannot stop an insider Sinkhole attack. At the same time, ML-DSA signatures are more than 30 times larger than ECDSA signatures and are slower to generate, which may delay the behavioral mechanisms that are needed to catch such an insider.
+
+This paper addresses both issues. Its main contributions are:
+\begin{itemize}
+\item a defense-in-depth architecture that combines ML-DSA-signed AODV control messages with a decentralized, behavior-based local trust model;
+\item an implementation on Mininet-WiFi in which emulated UAV nodes execute real ML-DSA signing and verification through the liboqs library;
+\item an experimental study of whether post-quantum signature overhead degrades network performance and the real-time responsiveness and convergence of the trust model, preceded by a microbenchmark showing that signature size, not computation, dominates the cost of ML-DSA in AODV.
+\end{itemize}
+
+The rest of this paper is organized as follows. Section~\ref{sec:related} reviews related work. Section~\ref{sec:problem} defines the problem, and Section~\ref{sec:model} presents the system and threat model. Section~\ref{sec:approach} describes the proposed approach and Section~\ref{sec:impl} its implementation. Section~\ref{sec:setup} presents the simulation setup, and Section~\ref{sec:eval} the evaluation methodology and a microbenchmark of the signature schemes. Section~\ref{sec:results} reports the results, Section~\ref{sec:limits} discusses limitations and threats to validity, and Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}\label{sec:related}
+
+\subsection{Black Hole and Sinkhole Detection in AODV}
+Talukdar et al. \cite{talukdar2021} implement black hole attacks on AODV and compare normal AODV, AODV under attack and AODV with detection. They detect attackers with an intrusion detection system (IDS) combined with a digital signature scheme and show that detection restores quality-of-service metrics. Their behavioral detection approach is highly relevant to our setting, but it relies on classical cryptography, which is vulnerable to future quantum attacks. Our approach replaces the classical signatures with ML-DSA.
+
+Patil and Borkar \cite{patil2023} propose a swarm intelligence-based secure AODV algorithm for mobile ad hoc networks that authenticates nodes and encrypts transmitted data. Like most secure-routing work, it does not evaluate how the latency and computational cost of post-quantum signatures would affect routing and detection in highly dynamic UAV mobility scenarios.
+
+\subsection{Secure Routing and Watchdogs}
+Secure routing protocols add authentication to on-demand routing. SAODV by Zapata and Asokan \cite{zapata2002} protects AODV with digital signatures and hash chains, and Ariadne by Hu et al. \cite{hu2005} secures DSR with TESLA, hash chains and symmetric cryptography. Both prevent outsiders from forging or altering routing messages. Neither stops an authenticated insider, because a compromised node signs its false route advertisements with valid credentials. Marti et al. \cite{marti2000} address misbehaving nodes in a different way: a watchdog overhears whether the next hop retransmits a packet, and a pathrater steers routes away from nodes that do not. Our local trust model follows this overhearing principle. To our knowledge, such watchdogs have not been evaluated together with the large control messages of post-quantum signatures, which is the combination we study. Tsao et al. \cite{tsao2022} survey UAV and FANET security. As the classical baseline we use ECDSA, standardized in FIPS~186-5 \cite{fips186}.
+
+\subsection{Trust Models for Ad Hoc Routing}
+Behavior-based trust models let each node evaluate its neighbors from first-hand observations such as packet drop rates and forwarding behavior, which makes them effective against internal threats. Trofimova and Tvrd\'{i}k \cite{trofimova2022} make reactive ad hoc routing protocols trust-aware without changing the protocols themselves: route requests from untrusted nodes are delayed, so routes through trusted nodes are found first, which improves the packet delivery ratio. Such models are typically studied without cryptographic overhead on the control plane.
+
+\subsection{Post-Quantum Cryptography for UAV Networks}
+Recent studies apply NIST-standardized post-quantum algorithms to UAV networks. Tawfeeq et al. \cite{tawfeeq2025} design a lightweight mutual authentication protocol for military Internet of Drones (IoD) systems using Dilithium (the basis of ML-DSA) signatures. He et al. \cite{he2025} propose a post-quantum authentication and key agreement scheme for drone swarms that combines Kyber-based group key agreement with lightweight identity authentication. These works show that quantum-resistant identity verification against external spoofing is feasible. Tawfeeq et al. acknowledge the Dilithium overhead but report no network-level measurement, and He et al. report only resource overhead; we measure how signature size and fragmentation affect PDR in emulated multi-hop routing. Both works generally assume that a node remains honest once it is authenticated. They do not address the \emph{authenticated insider threat}, in which a node with valid ML-DSA keys executes a Sinkhole attack. This paper closes that gap by combining ML-DSA authentication with a continuous, decentralized local trust model.
+
+\section{Problem Definition}\label{sec:problem}
+ML-DSA guarantees the authenticity of a packet's origin even against quantum adversaries, but it cannot prevent an already authenticated, legitimate node from turning malicious. A compromised UAV can use its valid ML-DSA signature to broadcast false AODV routing metrics, pull network traffic toward itself and execute a Sinkhole attack.
+
+We therefore propose a defense-in-depth architecture. With public keys provisioned before deployment, ML-DSA prevents external spoofing and the creation of unprovisioned (Sybil) identities. It does not stop a node that holds valid keys, and we do not evaluate these attacks experimentally. A lightweight, behavior-based local trust model detects internal anomalies such as packet dropping. This work investigates the following research questions:
+\begin{itemize}
+\item \textbf{RQ1:} What computational and communication overhead does ML-DSA introduce on resource-constrained UAV nodes compared with classical ECDSA?
+\item \textbf{RQ2:} How does this overhead affect packet delivery ratio, end-to-end latency and routing overhead at different UAV mobility speeds?
+\item \textbf{RQ3:} Does the cryptographic delay degrade the real-time responsiveness and convergence of the behavioral trust model, i.e., how quickly the network detects and isolates the Sinkhole node?
+\end{itemize}
+
+\section{System and Threat Model}\label{sec:model}
+
+\subsection{Network Model}
+The network is a highly mobile swarm of UAVs that communicate over an IEEE~802.11 ad hoc network and route packets with AODV. Each UAV owns an ML-DSA key pair. We assume that public keys are provisioned to all swarm members before the mission, so every node can verify the signature of any other node.
+
+\subsection{Attacker Model}
+To isolate the effect of a single authenticated insider and to avoid the complexity of colluding malicious nodes, we consider a single attacker that acts as a Sinkhole node.
+\begin{itemize}
+\item \textbf{Capabilities:} The attacker is an \emph{insider}: it possesses a legitimate identity and valid ML-DSA keys. It manipulates AODV control messages by falsely advertising an optimal path (e.g., a shorter hop count or a higher sequence number) to attract traffic. After attracting traffic, it performs a dropping attack in which it selectively or completely drops the data packets it receives.
+\item \textbf{Limitations:} The attacker cannot forge the ML-DSA signatures of other legitimate nodes and cannot break the underlying cryptography. Its attack vector is limited to network-layer routing manipulation and the exploitation of its neighbors' initial trust.
+\end{itemize}
+
+\section{Proposed Approach}\label{sec:approach}
+
+\subsection{ML-DSA-Authenticated Routing}
+Every AODV control message (RREQ, RREP, RERR and HELLO) carries the identifier of the node that transmitted it and an ML-DSA signature over the message type, the sender identifier and the message body. Intermediate nodes change mutable fields such as the hop count when they rebroadcast an RREQ or forward an RREP, so signing is hop-by-hop: each transmitting node signs the message it sends, and each receiver verifies the signature against the sender's provisioned public key before updating its routing table. The receiver also checks that the sender identifier matches the source address. Messages with missing or invalid signatures are discarded. This blocks external attackers and spoofed or fabricated identities. Hop-by-hop signing also means that the signing and verification cost accumulates along every route discovery, which is the overhead that RQ2 and RQ3 examine. Because a legitimate insider can still sign false routing information, signatures alone are not sufficient, which motivates the second layer.
+
+\subsection{Local Trust Model}
+Each node monitors its neighbors in promiscuous mode. When node $i$ hands a packet to neighbor $j$ for forwarding, it checks whether $j$ retransmits it within 200~ms. A packet is identified by its IP source, destination and identification field. Time is divided into windows of $W=1$~s. In a window, let $S_{ij}$ be the number of packets that $i$ sent through $j$ and $F_{ij}$ the number that $j$ was observed to forward. The direct observation is
+\begin{equation}
+r_{ij} = \frac{F_{ij}}{S_{ij}},
+\end{equation}
+and the trust score is updated with exponential smoothing:
+\begin{equation}
+T_{ij} \leftarrow \alpha\, T_{ij} + (1-\alpha)\, r_{ij}, \qquad 0 \le \alpha < 1 .
+\end{equation}
+New neighbors start with $T_0=1$ and we use $\alpha=0.8$. Node $i$ marks $j$ as malicious when $T_{ij}<\theta$ with $\theta=0.4$. The threshold is lower than 0.5 because honest long links also lose some overheard forwards.
+
+A watchdog can confuse a frame that it failed to overhear with a dropped packet. We therefore add gates that decide when a window is used at all.
+\begin{itemize}
+\item \textbf{Minimum evidence:} $T_{ij}$ is updated only if $S_{ij}\ge 3$ in the window, and $j$ can be marked only after at least 10 cumulative observations of $j$.
+\item \textbf{Overhearing confidence:} from the 802.11 sequence numbers of $j$'s frames, node $i$ computes the fraction of frames it heard over the last 5 windows. If this fraction is below 0.75, the window is discarded.
+\item \textbf{Signal strength:} neighbors whose mean received signal is below $-88.5$~dBm (about 56~m in our channel model) are not judged, because a data frame there is often not overheard.
+\item \textbf{MAC feedback and retransmissions:} a frame that the next hop never acknowledged at the MAC layer is a link loss and gives no sample. A 802.11 retransmission is not counted twice.
+\item \textbf{Route errors:} for 3~s after $j$ sends a RERR to $i$, no new sample of $j$ is taken, and a packet that $j$ does not forward after having sent such a RERR (at most 0.5~s before the packet was sent) is not counted as a drop. A node that has just lost its route legitimately forwards nothing.
+\end{itemize}
+
+When $T_{ij}<\theta$, node $i$ blacklists $j$. It then ignores all control messages from $j$ (RREPs and HELLO-based routes), removes the routes that use $j$ as next hop, sends a RERR to the affected precursors and starts a new route discovery. The blacklist is timed. A first offence lasts 30~s, and each repeat offence doubles the duration. When the entry expires, the trust value of $j$ restarts at a probation value $\theta+0.1=0.5$, so a node that misbehaves again is caught after a few windows. The attacker itself runs no watchdog.
+
+\subsection{Defense in Depth}
+The two layers complement each other. ML-DSA ensures that every routing message comes from a known swarm member, so the trust model only has to rank verified identities. The trust model then catches the authenticated insider that cryptography cannot stop.
+
+\section{Implementation}\label{sec:impl}
+The components below (Fig.~\ref{fig:arch}) run inside the network namespace of every emulated UAV.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_arch.pdf}
+\caption{System architecture. Each UAV namespace runs the AODV daemon with its signer and a trust watchdog that overhears neighbors on a monitor interface; the sinkhole attacker (red) is observed by a neighboring watchdog.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{User-Space AODV Daemon}
+The AODV implementation bundled with Mininet-WiFi (AODV-UU) is an unmaintained kernel-module implementation that is difficult to extend with signature processing. We therefore implement AODV as a single-threaded user-space Python daemon that follows the message formats of RFC~3561 \cite{rfc3561}. RREQ, RREP, RERR and HELLO messages are exchanged as UDP datagrams on port~654, and a HELLO is an RREP with hop count zero. A signed message is one datagram, which the kernel fragments if it exceeds the MTU. Discovered routes are installed in the kernel routing table of the namespace, and IP forwarding is enabled, so data packets are forwarded by the kernel while the control plane remains under our control.
+
+The daemon simplifies RFC~3561 in several ways.
+\begin{itemize}
+\item Route demand comes from the flows that the node itself sources. Data packets are not buffered during route discovery.
+\item There is no expanding ring search (RREQs are flooded) and no local repair.
+\item Route lifetime is 10~s. The source refreshes its route with a destination-only RREQ every 5~s instead of observing data traffic.
+\item A link is broken after 3 missed HELLO intervals (HELLO interval 1~s). A neighbor counts only after at least 2 HELLOs, which filters out marginal links that deliver broadcasts only occasionally.
+\item Link-layer feedback: every 0.4~s the daemon reads the transmit counters from \texttt{iw station dump}. A next hop for which at least two frames, and at least half of the frames since the last sample, failed at the MAC layer is treated as a broken link.
+\end{itemize}
+
+\subsection{Signature Layer}
+A pluggable signer supports five modes: no signature, ECDSA over the NIST P-256 curve \cite{fips186}, and ML-DSA-44, ML-DSA-65 and ML-DSA-87. ML-DSA is provided by liboqs \cite{stebila2016} and ECDSA by OpenSSL. Key pairs are generated offline for all UAVs, and the table of public keys is preloaded on every node, which reflects a closed swarm that is provisioned before the mission. The signature covers the message type, the sender identifier and the body. Every signing and verification operation is timed and logged.
+
+\subsection{Trust Monitor}
+Each UAV adds a monitor-mode interface to its wireless device and overhears the frames transmitted by its neighbors. The monitor implements the model of Section~\ref{sec:approach}. It reads the 802.11 sequence number, the received signal strength and the MAC acknowledgment flag of each frame from the radiotap header. The trust update runs once per window in a separate thread. A blacklist decision is passed to the AODV daemon, which applies it in its main loop.
+
+\subsection{Overhearing in wmediumd}
+The wireless medium is emulated by \texttt{mac80211\_hwsim} and wmediumd \cite{wmediumd}. Stock wmediumd delivers a unicast frame only to the addressed station, so a monitor interface cannot overhear the next hop. We patched wmediumd so that every other station in range also receives a copy. The copy uses the same signal-to-noise ratio, carrier-sense and error model as a multicast frame and adds no interference. The patch can be disabled with an environment variable. With the patch and the default rate adaptation, we measured an overhearing fraction of 0.73.
+
+\subsection{Fixed Rate}
+Rate adaptation (minstrel) turned out to harm the watchdog. Frames to a close next hop were sent at a high rate and could not be overheard by observers 40--57~m away, so honest relays looked like droppers. Ground truth from a debug log showed that 93\% of the counted drops on false-positive pairs were frames that were sent but not overheard. We therefore fix the unicast rate at 6~Mbps with the rate mask \texttt{legacy-2.4 1 6}. The 1~Mbps rate must stay in the mask because the IBSS requires a basic rate, so the driver may still fall back to it after failures. With this mask, overhearing was 94--100\% up to $-88$~dBm. The broadcast rate is also 6~Mbps. At the default 1~Mbps, the floods of fragmented ML-DSA messages saturated the channel.
+
+\subsection{Mobility}
+The random waypoint (RWP) model of the pinned Mininet-WiFi froze some nodes in our 15-node scenario, so we implement RWP ourselves. Each UAV picks a uniformly random waypoint in the area, moves to it with a speed drawn from $U(0.5,1.5)\,v$, pauses for $U(0,2)$~s and repeats. Positions are updated every 0.5~s and pushed to wmediumd. Mobility is two-dimensional at a fixed altitude, and the ground station does not move.
+
+\subsection{Sinkhole Attacker}
+The attacker runs the same daemon in a malicious mode and signs its messages with its own valid keys. It answers every RREQ it receives for another destination with a forged RREP that advertises a hop count of one and the destination sequence number $+100$, and it never relays RREQs. Packets that are drawn to it are dropped by an iptables rule in the mangle PREROUTING chain, either all of them (black hole) or each with probability $p$ (gray hole). The attacker has no route to the victim destinations, so a rule in the FORWARD chain would never see these packets. AODV control traffic and packets addressed to the attacker are not dropped. In the experiments, the attacker is chosen automatically as a relay on the initial shortest paths of the flows whose removal leaves every flow connected. This avoids confounding the attack with a network partition.
+
+\subsection{Traffic and Measurement}
+UAVs send constant-bit-rate UDP flows to a ground station. Each packet carries a sequence number and a send timestamp. All namespaces share the host clock, so one-way delay is measured exactly. All components write structured logs.
+
+\section{Simulation Setup}\label{sec:setup}
+The scenario simulates a UAV swarm that operates with the AODV routing protocol.
+
+We use Mininet-WiFi \cite{fontes2015} rather than NS-2 or NS-3. NS-3 provides robust 3D mobility models, but integrating modern C-based post-quantum libraries such as liboqs \cite{stebila2016} into its discrete-event architecture is highly complex. Mininet-WiFi runs native Linux network namespaces, which allows us to execute real liboqs ML-DSA signing code directly on the emulated UAV nodes and to measure realistic latency and overhead.
+
+The wireless medium is emulated by \texttt{mac80211\_hwsim} and wmediumd in interference mode with the patch described above. Table~\ref{tab:params} lists the simulation parameters. We placed 15 UAVs uniformly at random in a 175~m $\times$ 175~m area, with a radio range of 60~m. In a calibration over 20 random placements (links shorter than 0.9 of the range), the paths from the flow sources to the ground station have a median of 3 hops and a mean of 3.5 hops. Three flows (UAV1, UAV5 and UAV9 to the ground station) send 10 packets per second of 512~B each.
+
+\begin{table}[htbp]
+\caption{Simulation Parameters}
+\begin{center}
+\small
+\begin{tabular}{|l|p{4.6cm}|}
+\hline
+\textbf{Parameter} & \textbf{Value} \\
+\hline
+Emulator & Mininet-WiFi 2.7 (pinned commit) \\
+Wireless link & IEEE 802.11g IBSS, wmediumd (interference mode, overhear patch) \\
+Propagation model & Log-distance, exponent 4 \\
+Link rate & 6~Mbps unicast and broadcast (mask \texttt{1 6}) \\
+Routing protocol & AODV (user space, RFC 3561), HELLO 1~s \\
+PQ signature & ML-DSA-44/65/87 (liboqs 0.12) \\
+Classical baseline & ECDSA P-256 with SHA-256 \\
+Nodes & 15 UAVs and 1 ground station (GCS) \\
+Placement & Random, 175~m $\times$ 175~m, range 60~m \\
+Altitude & UAVs 30~m, GCS 0~m \\
+Attackers & 1 insider (Sinkhole), chosen automatically \\
+Attack modes & Black hole, gray hole ($p=0.5$) \\
+Mobility & Own RWP, mean speed $v\in\{0,5,10,20\}$~m/s \\
+Traffic & 3 CBR UDP flows to GCS, 10 pkt/s $\times$ 512~B \\
+Trust parameters & $W=1$~s, $\alpha=0.8$, $\theta=0.4$, $T_0=1$ \\
+Run length & 90~s, 5 seeds \\
+\hline
+\end{tabular}
+\label{tab:params}
+\end{center}
+\end{table}
+
+\section{Experimental Evaluation and Metrics}\label{sec:eval}
+To assess the feasibility and impact of the hybrid approach, we measure the following metrics in Mininet-WiFi:
+\begin{itemize}
+\item \textbf{Cryptographic overhead:} CPU and memory usage and signing and verification latency introduced by liboqs ML-DSA, compared with classical ECDSA.
+\item \textbf{Network performance:} packet delivery ratio (PDR), end-to-end latency and routing overhead at varying UAV mobility speeds.
+\item \textbf{Security efficacy:} detection accuracy for the Sinkhole node, false-positive rate and trust convergence time, i.e., how fast the network isolates the attacker despite the cryptographic delay.
+\end{itemize}
+
+Each metric is compared across four scenarios: S1, plain AODV without an attacker; S2, plain AODV under the Sinkhole attack; S3, ECDSA-signed AODV with the trust model under attack; and S4, ML-DSA-signed AODV with the trust model under attack. Comparing S3 and S4 isolates the cost of post-quantum security, while comparing S2 and S4 shows the benefit of the full defense. The experiments form two matrices. Matrix~A combines the five signature modes (none, ECDSA P-256, ML-DSA-44, ML-DSA-65, ML-DSA-87) with three attack settings (off, black hole, gray hole with $p=0.5$), four speeds and five seeds, with the trust model on, which gives 300 runs. Matrix~B has no signatures and no trust model, and covers the three attack settings, four speeds and five seeds (60 runs). It provides the baselines S1 and S2. In total there are 360 runs of 90~s each.
+
+\subsection{Microbenchmark: Cost of a Signature}
+Before running the network experiments, we measured the cost of each signature scheme on the emulation host (Intel Core i7-10750H, Ubuntu 22.04, liboqs~0.12 and OpenSSL~3.0 through their Python bindings). Each operation signs or verifies a 24-byte payload, the size of an RFC~3561 RREQ, and is repeated 3000 times. Table~\ref{tab:bench} reports the median times and the number of IPv4 fragments that a signed RREQ requires on a link with a 1500-byte MTU.
+
+\begin{table}[htbp]
+\caption{Signature Cost per AODV Control Message}
+\begin{center}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|r|r|r|r|}
+\hline
+\textbf{Scheme} & \textbf{Sig. (B)} & \textbf{Sign ($\mu$s)} & \textbf{Verify ($\mu$s)} & \textbf{Frag.} \\
+\hline
+ECDSA P-256 & 72 & 41.6 & 80.3 & 1 \\
+ML-DSA-44 & 2420 & 62.0 & 29.1 & 2 \\
+ML-DSA-65 & 3309 & 102.2 & 47.9 & 3 \\
+ML-DSA-87 & 4627 & 125.6 & 70.4 & 4 \\
+\hline
+\end{tabular}
+\label{tab:bench}
+\end{center}
+\end{table}
+
+Three observations follow. First, ML-DSA verification is faster than ECDSA verification at all three security levels, and ML-DSA signing is only 1.5 to 3.0 times slower; all operations take well under a millisecond. ML-DSA signing does have a heavier tail, with 95th-percentile times of 152 to 278~$\mu$s, because its signing algorithm repeats until a candidate signature is accepted. Second, ML-DSA signatures are 34 to 64 times larger than ECDSA signatures. Third, as a result, every signed control message is split into two to four IP fragments, and the whole message is lost if any one fragment is lost. With a per-frame loss probability $q$, a message of $k$ fragments arrives with probability $(1-q)^k$, and RREQ flooding repeats this loss at every rebroadcast. We therefore expect the effect of ML-DSA on RQ2 and RQ3 to come mainly from message size and fragment loss on the wireless channel rather than from computation.
+
+\section{Results}\label{sec:results}
+Values are means over the five seeds, followed by $\pm$ the half-width of the 95\% confidence interval (Student's $t$, $n=5$). The $p$-values are Welch $t$-tests between configurations or paired $t$-tests over seeds (the same seed gives the same mobility trace), uncorrected for multiple comparisons and indicative only. Unless stated otherwise, the trust model is on.
+
+\subsection{RQ1: Overhead}
+Table~\ref{tab:noattack} lists the cost without an attacker. Over the four speeds the mean control bytes per delivered data byte range from 0.05 to 0.31 without signatures and from 0.20 to 1.25 with ECDSA, against 5.0 to 36.0 (ML-DSA-44), 6.9 to 52.7 (ML-DSA-65) and 10.5 to 204 (ML-DSA-87). Statically the values are $4.98\pm0.23$, $6.94\pm0.39$ and $10.53\pm1.53$ for the ML-DSA levels against $0.20\pm0.01$ for ECDSA, i.e.\ 25 to 53 times higher. The ML-DSA-87 mean of 204 at 10~m/s (median 51) is dominated by one kept run (seed 4: PDR 0.04, overhead 793, mean latency 2.8~s). It is a congestion collapse: failed discoveries trigger more RREQ floods of multi-fragment messages at 6~Mbps (about three times as many RREQ transmissions as in seed 3). Two ML-DSA-87 attack runs at 20~m/s (seed 1) exceed 700 as well; their logs show the same pattern (about twice the RREQ transmissions and less than half the installed routes of ML-DSA-65 in the same seed). Median route discovery in the static swarm is $103\pm46$~ms (none) and $96\pm27$~ms (ECDSA), against $198\pm37$, $241\pm82$ and $322\pm119$~ms for ML-DSA-44, -65 and -87. The fraction of static discoveries that need a retry is 0.05 (none), 0.04 (ECDSA), and 0.04, 0.13 and 0.22 for ML-DSA.
+
+In the static, no-attack swarm the mean signing and verification times are 329 and 619~$\mu$s for ECDSA, and 369/475, 482/539 and 556/603~$\mu$s for ML-DSA-44/65/87. These are about 4 to 8 times (signing) and 8 to 16 times (verification) the microbenchmark of Table~\ref{tab:bench}, because 16 namespaces and the sniffers share the CPU; ECDSA verification is still slower than ML-DSA-44 and -65. Computation stays below 1~ms per operation while the communication cost grows by up to two orders of magnitude, so size dominates.
+
+\begin{table}[t]
+\caption{No attack, trust on, five seeds: mean PDR and routing overhead (control bytes per delivered data byte) versus speed. The 95\% CI half-width of the PDR is 0.02 to 0.06 at 0~m/s and 0.05 to 0.23 under mobility; for the overhead it is 0.00 to 1.53 at 0~m/s and 0.09 to 409 under mobility (maximum: ML-DSA-87, 10~m/s).}
+\label{tab:noattack}
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{l|cccc|cccc}
+\hline
+ & \multicolumn{4}{c|}{\textbf{PDR}} & \multicolumn{4}{c}{\textbf{Overhead}} \\
+\textbf{m/s} & 0 & 5 & 10 & 20 & 0 & 5 & 10 & 20 \\
+\hline
+None & .94 & .53 & .35 & .28 & .05 & .15 & .23 & .31 \\
+ECDSA & .95 & .51 & .35 & .26 & .20 & .58 & .84 & 1.25 \\
+ML-DSA-44 & .95 & .46 & .29 & .20 & 5.0 & 15.6 & 24.4 & 36.0 \\
+ML-DSA-65 & .95 & .44 & .29 & .19 & 6.9 & 22.5 & 32.5 & 52.7 \\
+ML-DSA-87 & .92 & .41 & .20 & .18 & 10.5 & 36.2 & 204 & 75.2 \\
+\hline
+\end{tabular}
+\end{center}
+\end{table}
+
+\subsection{RQ2: Network Performance}
+Without an attacker the PDR is dominated by mobility (Table~\ref{tab:noattack}). Without signatures it falls from $0.94\pm0.02$ at 0~m/s to $0.53\pm0.23$, $0.35\pm0.13$ and $0.28\pm0.09$ at 5, 10 and 20~m/s. Normalised by the connectivity ceiling (\texttt{pdr\_over\_ceiling}) it is 0.94, 0.67, 0.46 and 0.34. ECDSA is within 0.03 of no signature at every speed, and no difference is significant. ML-DSA shows a modest but consistent cost under mobility: the PDR at 5, 10 and 20~m/s is 0.06 to 0.15 below the unsigned value for all three levels (Table~\ref{tab:noattack}). Single intervals overlap (half-widths 0.05 to 0.23), but the paired differences have the same sign in 44 of 45 seed pairs and are nominally significant ($p<0.05$) in seven of the nine mobile comparisons. Without the trust model the unsigned PDR is 0.98/0.55/0.38/0.28, so the watchdog costs about 3 points in the static swarm and 0 to 3 under mobility.
+
+Latency shows the same ordering. The mean latency at 0, 5, 10 and 20~m/s is 27, 26, 25 and 24~ms without signatures (ECDSA: 21 to 28~ms), against 27, 36, 39 and 38~ms with ML-DSA-65 and 32, 84, 618 and 93~ms with ML-DSA-87 (the 618~ms comes from the collapsed run; the cell median is 95~ms).
+
+\subsection{RQ3: Security Efficacy}
+\textbf{Detection time.} In all 200 attack runs with trust the attacker was blacklisted by at least one node. The median time of the first blacklisting is 5.08 to 5.17~s after traffic starts, depending on the signature mode (5.13 to 5.20~s by speed). About 5.1~s is a lower bound set by the trust model, not by the radio or the signatures: with $\alpha=0.8$ and $F/S=0$ the trust after $k$ windows is $0.8^k$, and $0.8^4=0.41>\theta=0.4>0.8^5=0.33$, so the fifth window is the earliest that triggers. The signatures did not delay the median first detection, but mobility produces a tail. A first detection later than 6~s occurs in 2, 3, 16 and 21 of the 50 runs at 0, 5, 10 and 20~m/s (42 of 200, in every signature mode), later than 20~s in 22 runs (19 at 20~m/s), and the longest is 72~s (ML-DSA-87, grey hole, 20~m/s); 40 of the 42 are seeds 4 and 5. The cause is an interrupted observation. In run m\_none\_black\_s10\_r4, uav9 judges the attacker uav4 for four windows (trust 0.41, just above $\theta$), the link breaks 0.6~s later, uav4 is a neighbor again at +11.3~s and is blacklisted at +16.1~s; trust is kept across the gap. The mean detection time over all detecting observers is much longer: under a black hole $9.9\pm6.8$, $29.4\pm10.7$, $28.9\pm11.0$ and $42.2\pm16.7$~s without signatures at 0, 5, 10 and 20~m/s, and similar with ML-DSA-65 ($9.8\pm4.2$ to $46.7\pm12.7$~s). Fig.~\ref{fig:trace} shows one static ML-DSA-65 run: the attacker's trust falls below $\theta$ at several observers within 10~s, while honest neighbors stay near 1.
+
+\textbf{False positives.} Without an attacker, the mean fraction of honest nodes blacklisted by anyone is at most 0.010 for each signature mode (0.001 for ECDSA, 0.005 for none, 0.004 to 0.010 for ML-DSA). Only 18 of the 100 no-attack runs had any false positive; the maximum is 0.135 (ML-DSA-65, 5~m/s, seed 3). Under attack the mean is 0.006 (black hole) and 0.002 (grey hole); the maximum is 0.16 (ML-DSA-87, 20~m/s, seed 1).
+
+\textbf{Benefit of trust.} Against a black hole with no signatures, trust helps in the static swarm and little under mobility. In the static swarm the PDR with trust off is 0.33, 0.14, 0.03, 0.17 and 0.23 for seeds 1 to 5 and with trust on 0.32, 0.50, 0.81, 0.80 and 0.52, so the mean rises from $0.18\pm0.14$ to $0.59\pm0.26$ (Welch $p=0.008$) and the attacker's share of data packets falls from $0.81\pm0.14$ to $0.33\pm0.25$. Seed 1 shows no gain. Under mobility the gains are small: at 5~m/s the PDR rises from $0.20\pm0.20$ to $0.31\pm0.20$ and the attracted share falls from 0.68 to 0.47, at 10~m/s from $0.13\pm0.07$ to $0.19\pm0.09$ (share 0.70 to 0.53), and at 20~m/s it stays at 0.15. The single-configuration intervals overlap at 5 and 10~m/s, but the PDR is higher with trust in all five seeds at both speeds (paired $p=0.012$ and $0.002$). For the grey hole the PDR rises from 0.14 to 0.56 (static) and from 0.16 to 0.22 (10~m/s). In seed 1, flows 2 and 3 are rerouted via uav13 to the attacker uav10 over a 59~m link ($-89$~dBm) that lies below the $-88.5$~dBm gate, so uav13 never judges uav10 (76 windows, 0 trust updates) and AODV keeps using the link because the forged RREP wins (Section~\ref{sec:limits}). The benefit therefore depends strongly on the seed.
+
+\textbf{Static ML-DSA effect.} In the static swarm under a black hole the PDR with trust is higher for ML-DSA than for the other modes: $0.81\pm0.04$, $0.75\pm0.05$ and $0.73\pm0.05$ for ML-DSA-44, -65 and -87, against $0.59\pm0.26$ (none) and $0.63\pm0.22$ (ECDSA). The attacker's share of data packets is $0.13\pm0.04$ to $0.16\pm0.05$ for ML-DSA, against $0.33\pm0.25$ (none) and $0.29\pm0.21$ (ECDSA). ML-DSA is lower in seeds 1, 2 and 5, where the attacker escapes isolation without it, and slightly higher in seeds 3 and 4. Compared one by one with ECDSA, none of the three ML-DSA levels differs significantly in PDR ($p=0.09$ to $0.30$) or attacker share ($p=0.10$ to $0.16$). Pooling the three levels against none and ECDSA gives $p=0.03$ (PDR) and $0.015$ (attacker share), a post hoc test that we treat as suggestive. The ML-DSA results do vary much less between seeds (CI half-widths 0.04 to 0.05 against 0.21 to 0.26). Under mobility we see no effect (attacker shares 0.42 to 0.52 for all modes). We do not treat the static result as a benefit of ML-DSA, and we have not tested whether lost multi-fragment RREQs and RREPs explain it.
+
+\subsection{Scenarios S1--S4}
+Fig.~\ref{fig:s1s4} compares the scenarios at 0 and 10~m/s. In the static swarm with a black hole the PDR is $0.98\pm0.01$ for S1 (no signatures, no attack, trust off), $0.18\pm0.14$ for S2 (black hole, trust off), $0.63\pm0.22$ for S3 (ECDSA, trust on) and $0.75\pm0.05$ for S4 (ML-DSA-65, trust on). At 10~m/s they are 0.38, 0.13, 0.20 and 0.17. For the grey hole the static values are $0.14\pm0.15$, $0.55\pm0.17$ and $0.71\pm0.08$ for S2, S3 and S4, and at 10~m/s 0.16, 0.20 and 0.16. The attack removes most of the delivery, trust recovers a large part of it in the static swarm (S3 and S4 against S2, $p\le0.002$) but not all (S4 against S1, $p<0.001$); at 10~m/s S2 to S4 are indistinguishable ($p\ge0.16$). S4 minus S3 is $+0.12\pm0.25$ in the static black-hole case and $-0.03\pm0.05$ at 10~m/s; for the grey hole $+0.16\pm0.22$ and $-0.03\pm0.07$. None is significant (paired $p=0.11$ to $0.29$). We cannot claim a PDR cost or gain of post-quantum signatures for S4 against S3 under attack; the cost appears in overhead and discovery delay.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_pdr_attack.pdf}
+\caption{PDR of the scenarios S1 to S4 (black hole) and their grey-hole variants at 0 and 10~m/s, mean over five seeds. Error bars are 95\% confidence intervals ($t$-based, $n=5$).}
+\label{fig:s1s4}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig_trust_trace.pdf}
+\caption{Trust of the attacker at each observer (orange) and mean trust of honest neighbors with 10--90\% band (blue), ML-DSA-65, black hole, 0~m/s, single run (seed 1).}
+\label{fig:trace}
+\end{figure}
+
+\section{Limitations and Threats to Validity}\label{sec:limits}
+\textbf{Emulation.} The experiments run on emulated radios (\texttt{mac80211\_hwsim} with wmediumd), not on real UAV hardware. Fontes et al. \cite{fontes2017} discuss the realism of such experiments. Our channel model is log-distance without obstacles.
+
+\textbf{Simplified protocol and scenario.} Our AODV omits buffering, local repair and expanding ring search. Absolute delivery ratios under mobility are therefore not comparable with full AODV. There is a single, non-colluding attacker, so the results do not cover colluding or multiple insiders.
+
+\textbf{Computing platform.} The host CPU is faster than a UAV companion computer, so signing and verification times are only indicative.
+
+\textbf{Trust model.} The watchdog produces false positives. The main source is a cascade: an honest relay that has just blacklisted the attacker has briefly no route and is blamed by its upstream neighbor. The RERR grace and exemption reduce but do not remove this effect. The RSSI gate leaves far neighbors (beyond about 56~m) unjudged, so an edge-of-range attacker can escape some nodes. In one static run a relay kept routing through the attacker over a 59~m link below the gate; ignoring RREPs from neighbors that the watchdog cannot judge is future work. The parameters were tuned on pilot seeds of the static scenario and then frozen, so the mobile scenarios test generalization. Five seeds give wide intervals under mobility.
+
+\textbf{Replay protection and attacker model.} There is no explicit replay protection: the signature covers the message type, sender ID and body, but no nonce, timestamp or counter. The RREQ-ID cache and sequence numbers reject some stale messages, but a replayed RREP with an equal sequence number and a shorter hop count could still be accepted. A signed 4--8-byte counter would close this gap without changing fragment counts. The attacker is an authenticated insider, so we measure the cost of ML-DSA, not its benefit against external attackers.
+
+\section{Conclusion}\label{sec:conclusion}
+This paper proposed a defense-in-depth architecture for UAV swarms that combines post-quantum ML-DSA authentication of AODV routing messages with a decentralized, behavior-based local trust model. A microbenchmark indicates that the main cost of ML-DSA in this setting is the size of its signatures, which fragments every signed control message, rather than its computation time. A matrix of 360 Mininet-WiFi runs quantifies the effect on network performance and on detection of a Sinkhole attacker. In 360 runs, ML-DSA raised the routing overhead by a factor of 25 to 53 over ECDSA in the static swarm and lowered the PDR by 0.06 to 0.15 under mobility; ECDSA stayed within 0.03 of unsigned AODV. The first node blacklisted the attacker at a median of 5.1 to 5.2~s in all modes, but 42 of 200 attack runs took longer than 6~s because mobility interrupted the observation. False positives were rare. Trust raised the static black-hole PDR from 0.18 to 0.59 and helped little under mobility, and the ML-DSA defense (0.75) did not differ significantly from the ECDSA defense (0.63): the price of post-quantum security lies in overhead and delay. Because signature size and fragmentation dominate this cost, future work should reduce fragmentation. Falcon-512 (about 666-byte signatures, being standardized as FN-DSA) would let a signed AODV message fit in one frame, but its floating-point signing is harder to make constant-time. Selective signing or a larger 802.11 MTU are other options. External spoofing and replay attacks should also be evaluated.
+
+\begin{thebibliography}{00}
+\bibitem{bekmezci2013} I. Bekmezci, O. K. Sahingoz, and \c{S}. Temel, ``Flying ad-hoc networks (FANETs): A survey,'' \textit{Ad Hoc Netw.}, vol. 11, no. 3, pp. 1254--1270, 2013, doi: 10.1016/j.adhoc.2012.12.004.
+\bibitem{rfc3561} C. Perkins, E. Belding-Royer, and S. Das, ``Ad hoc on-demand distance vector (AODV) routing,'' IETF RFC 3561, Jul. 2003, doi: 10.17487/RFC3561.
+\bibitem{talukdar2021} M. I. Talukdar, R. Hassan, M. S. Hossen, K. Ahmad, F. Qamar, and A. S. Ahmed, ``Performance improvements of AODV by black hole attack detection using IDS and digital signature,'' \textit{Wireless Commun. Mobile Comput.}, vol. 2021, no. 1, Art. no. 6693316, 2021, doi: 10.1155/2021/6693316.
+\bibitem{shor1997} P. W. Shor, ``Polynomial-time algorithms for prime factorization and discrete logarithms on a quantum computer,'' \textit{SIAM J. Comput.}, vol. 26, no. 5, pp. 1484--1509, 1997, doi: 10.1137/S0097539795293172.
+\bibitem{fips204} National Institute of Standards and Technology, ``Module-lattice-based digital signature standard,'' FIPS 204, Aug. 2024, doi: 10.6028/NIST.FIPS.204.
+\bibitem{patil2023} A. R. Patil and G. M. Borkar, ``Node authentication and encrypted data transmission in mobile ad hoc network using the swarm intelligence-based secure ad-hoc on-demand distance vector algorithm,'' \textit{IET Wireless Sensor Syst.}, vol. 13, no. 6, pp. 201--215, 2023, doi: 10.1049/wss2.12068.
+\bibitem{zapata2002} M. G. Zapata and N. Asokan, ``Securing ad hoc routing protocols,'' in \textit{Proc. 1st ACM Workshop Wireless Security (WiSe)}, 2002, pp. 1--10, doi: 10.1145/570681.570682.
+\bibitem{hu2005} Y.-C. Hu, A. Perrig, and D. B. Johnson, ``Ariadne: A secure on-demand routing protocol for ad hoc networks,'' \textit{Wireless Netw.}, vol. 11, no. 1--2, pp. 21--38, 2005, doi: 10.1007/s11276-004-4744-y.
+\bibitem{marti2000} S. Marti, T. J. Giuli, K. Lai, and M. Baker, ``Mitigating routing misbehavior in mobile ad hoc networks,'' in \textit{Proc. 6th Annu. Int. Conf. Mobile Comput. Netw. (MobiCom)}, 2000, pp. 255--265, doi: 10.1145/345910.345955.
+\bibitem{tsao2022} K.-Y. Tsao, T. Girdler, and V. G. Vassilakis, ``A survey of cyber security threats and solutions for UAV communications and flying ad-hoc networks,'' \textit{Ad Hoc Netw.}, vol. 133, Art. no. 102894, Aug. 2022, doi: 10.1016/j.adhoc.2022.102894.
+\bibitem{fips186} National Institute of Standards and Technology, ``Digital signature standard (DSS),'' FIPS 186-5, Feb. 2023, doi: 10.6028/NIST.FIPS.186-5.
+\bibitem{trofimova2022} Y. Trofimova and P. Tvrd\'{i}k, ``Enhancing reactive ad hoc routing protocols with trust,'' \textit{Future Internet}, vol. 14, no. 1, Art. no. 28, 2022, doi: 10.3390/fi14010028.
+\bibitem{tawfeeq2025} N. H. Tawfeeq, M. Yousif, M. A. Al-Shareeda, M. A. Almaiah, and R. Shehab, ``Lightweight and quantum-resistant authentication for the Internet of Drones (IoD) using Dilithium signatures,'' \textit{Int. J. Innov. Res. Sci. Stud.}, vol. 8, no. 2, pp. 2842--2853, 2025, doi: 10.53894/ijirss.v8i2.5825.
+\bibitem{he2025} L. He, M. Zhao, X. Wang, J. Wang, Z. Wang, and S. Liu, ``A post-quantum authentication and key agreement scheme for drone swarms,'' \textit{Electronics}, vol. 14, no. 17, Art. no. 3364, 2025, doi: 10.3390/electronics14173364.
+\bibitem{stebila2016} D. Stebila and M. Mosca, ``Post-quantum key exchange for the Internet and the Open Quantum Safe project,'' in \textit{Selected Areas in Cryptography (SAC 2016)}, LNCS vol. 10532, Springer, 2017, pp. 14--37, doi: 10.1007/978-3-319-69453-5\_2.
+\bibitem{wmediumd} ``wmediumd: Wireless medium simulator for Linux mac80211\_hwsim,'' software, GitHub repository bcopeland/wmediumd. [Online]. Available: \url{https://github.com/bcopeland/wmediumd}
+\bibitem{fontes2015} R. R. Fontes, S. Afzal, S. H. B. Brito, M. A. S. Santos, and C. E. Rothenberg, ``Mininet-WiFi: Emulating software-defined wireless networks,'' in \textit{Proc. 11th Int. Conf. Netw. Service Manage. (CNSM)}, 2015, pp. 384--389, doi: 10.1109/CNSM.2015.7367387.
+\bibitem{fontes2017} R. R. Fontes, M. Mahfoudi, W. Dabbous, T. Turletti, and C. Rothenberg, ``How far can we go? Towards realistic software-defined wireless networking experiments,'' \textit{Comput. J.}, vol. 60, no. 10, pp. 1458--1471, 2017, doi: 10.1093/comjnl/bxx023.
+\end{thebibliography}
+
+\end{document}
