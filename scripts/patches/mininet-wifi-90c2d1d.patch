@@ -1,0 +1,86 @@
+diff --git a/mn_wifi/net.py b/mn_wifi/net.py
+index ca2451c..986267b 100644
+--- a/mn_wifi/net.py
++++ b/mn_wifi/net.py
+@@ -13,7 +13,14 @@
+ from datetime import datetime, timezone
+ from sys import exit
+ 
+-from FlightRadarAPI import FlightRadar24API
++# cmpe581 patch: optional; FlightRadarAPI>=1.4 for py3.8 ships module 'FlightRadar24'
++try:
++    from FlightRadarAPI import FlightRadar24API
++except ImportError:
++    try:
++        from FlightRadar24 import FlightRadar24API
++    except ImportError:
++        FlightRadar24API = None  # live-flight feature unavailable; not needed here
+ from mininet.cli import CLI
+ from mininet.link import Link, TCLink, TCULink
+ from mininet.log import info, error, debug, output, warn
+diff --git a/mn_wifi/sixLoWPAN/wmediumdConnector.py b/mn_wifi/sixLoWPAN/wmediumdConnector.py
+index 028d6a1..66ba2c1 100644
+--- a/mn_wifi/sixLoWPAN/wmediumdConnector.py
++++ b/mn_wifi/sixLoWPAN/wmediumdConnector.py
+@@ -317,10 +317,16 @@ def initialize(self, **kwargs):
+             cmdline.append(WStarter.wmd_config_name)
+             if wmediumd_mode.mode is w_cst.SNR_MODE \
+                     or wmediumd_mode.mode is w_cst.INTERFERENCE_MODE:
+-                cmdline.append("-x")
+-                ref = importlib.resources.files('mn_wifi') / 'data/signal_table_ieee80211'
+-                per_data_file = str(ref)
+-                cmdline.append(per_data_file)
++                # cmpe581 patch: importlib.resources.files needs py>=3.9, and
++                # data/signal_table_ieee80211 is not shipped. Use a file path and
++                # skip -x if absent (wmediumd then uses its built-in a/g PER model).
++                import os as _os
++                per_data_file = _os.path.join(
++                    _os.path.dirname(_os.path.abspath(__file__)).split('/mn_wifi')[0],
++                    'mn_wifi', 'data', 'signal_table_ieee80211')
++                if _os.path.isfile(per_data_file):
++                    cmdline.append("-x")
++                    cmdline.append(per_data_file)
+         cmdline[1:1] = kwargs['parameters']
+         WStarter.wmd_logfile = tempfile.NamedTemporaryFile(prefix='mn_wmd_log_',
+                                                            suffix='.log',
+diff --git a/mn_wifi/wmediumdConnector.py b/mn_wifi/wmediumdConnector.py
+index 22a3681..8f344c8 100644
+--- a/mn_wifi/wmediumdConnector.py
++++ b/mn_wifi/wmediumdConnector.py
+@@ -333,10 +333,16 @@ def initialize(self, **kwargs):
+             cmdline.append(WStarter.wmd_config_name)
+             if wmediumd_mode.mode is w_cst.SNR_MODE \
+                     or wmediumd_mode.mode is w_cst.INTERFERENCE_MODE:
+-                cmdline.append("-x")
+-                ref = importlib.resources.files('mn_wifi') / 'data/signal_table_ieee80211'
+-                per_data_file = str(ref)
+-                cmdline.append(per_data_file)
++                # cmpe581 patch: importlib.resources.files needs py>=3.9, and
++                # data/signal_table_ieee80211 is not shipped. Use a file path and
++                # skip -x if absent (wmediumd then uses its built-in a/g PER model).
++                import os as _os
++                per_data_file = _os.path.join(
++                    _os.path.dirname(_os.path.abspath(__file__)).split('/mn_wifi')[0],
++                    'mn_wifi', 'data', 'signal_table_ieee80211')
++                if _os.path.isfile(per_data_file):
++                    cmdline.append("-x")
++                    cmdline.append(per_data_file)
+         cmdline[1:1] = kwargs['parameters']
+         WStarter.wmd_logfile = tempfile.NamedTemporaryFile(prefix='mn_wmd_log_',
+                                                            suffix='.log',
+diff --git a/util/install.sh b/util/install.sh
+index d3d2dd9..fbccc3e 100755
+--- a/util/install.sh
++++ b/util/install.sh
+@@ -219,7 +219,10 @@ function wifi_deps {
+             sudo ${PYTHON} get-pip.py
+             rm get-pip.py
+         fi
+-        ${PYTHON} -m pip install "numpy<2" FlightRadarAPI pillow bitstring skyfield requests --break-system-packages
++        # cmpe581 patch: pip < 23 (Ubuntu 20.04) has no --break-system-packages
++        BSP=""
++        ${PYTHON} -m pip install --help 2>/dev/null | grep -q -- --break-system-packages && BSP="--break-system-packages"
++        ${PYTHON} -m pip install "numpy<2" FlightRadarAPI pillow bitstring skyfield requests $BSP
+         $install iproute2 || $install iproute
+         $install cgroup-tools || $install cgroup-bin
+     fi

@@ -1,0 +1,64 @@
+diff --git a/wmediumd/wmediumd.c b/wmediumd/wmediumd.c
+index 5e89160..27bc169 100644
+--- a/wmediumd/wmediumd.c
++++ b/wmediumd/wmediumd.c
+@@ -851,6 +851,48 @@ out:
+ 	return ret;
+ }
+ 
++/* WMEDIUMD_OVERHEAR: deliver unicast frames to neighbours too (promiscuous rx) */
++static int overhear_enabled(void)
++{
++	static int enabled = -1;
++
++	if (enabled < 0) {
++		const char *e = getenv("WMEDIUMD_OVERHEAR");
++		enabled = !(e && strcmp(e, "0") == 0);
++	}
++	return enabled;
++}
++
++/* Like the multicast rx path, but without re-adding interference. */
++static void deliver_overheard(struct wmediumd *ctx, struct frame *frame,
++			      struct station *station)
++{
++	int snr, signal, rate_idx;
++
++	snr = ctx->get_link_snr(ctx, frame->sender, station);
++	snr += ctx->get_fading_signal(ctx);
++	signal = snr + NOISE_LEVEL;
++	if (signal < CCA_THRESHOLD)
++		return;
++
++	snr -= get_signal_offset_by_interference(ctx, frame->sender->index,
++						 station->index);
++	/* the attempt that was ACKed used the last valid rate (as dest branch) */
++	rate_idx = frame->tx_rates[0].idx;
++	for (int i = 0; i < frame->tx_rates_count; i++) {
++		if (frame->tx_rates[i].idx == -1)
++			break;
++		rate_idx = frame->tx_rates[i].idx;
++	}
++	if (drand48() <= ctx->get_error_prob(ctx, (double)snr, rate_idx,
++					     frame->freq, frame->data_len,
++					     frame->sender, station))
++		return;
++
++	send_cloned_frame_msg(ctx, station, frame->data, frame->data_len,
++			      rate_idx, signal, frame->freq);
++}
++
+ void deliver_frame(struct wmediumd *ctx, struct frame *frame)
+ {
+ 	struct ieee80211_hdr *hdr = (void *) frame->data;
+@@ -923,7 +965,9 @@ void deliver_frame(struct wmediumd *ctx, struct frame *frame)
+ 						      frame->data_len,
+ 						      rate_idx, frame->signal,
+ 						      frame->freq);
+-  			}
++			} else if (overhear_enabled()) {
++				deliver_overheard(ctx, frame, station);
++			}
+ 		}
+ 	} else
+ 		set_interference_duration(ctx, frame->sender->index,
