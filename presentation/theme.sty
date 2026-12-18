@@ -1,0 +1,35 @@
+\definecolor{ink}{HTML}{1A1A1A}
+\definecolor{navy}{HTML}{1F3A5F}
+\definecolor{alert}{HTML}{C0392B}
+\definecolor{mute}{HTML}{6B6B6B}
+\definecolor{faint}{HTML}{BDBDBD}
+\setbeamercolor{normal text}{fg=ink,bg=white}
+\setbeamercolor{structure}{fg=navy}
+\setbeamercolor{frametitle}{fg=navy,bg=white}
+\setbeamercolor{itemize item}{fg=navy}
+\setbeamercolor{itemize subitem}{fg=mute}
+\setbeamertemplate{itemize item}{\textbullet}
+\setbeamertemplate{itemize subitem}{--}
+\setbeamertemplate{navigation symbols}{}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamertemplate{frametitle}{%
+  \vskip1.6ex
+  \hspace*{-0.2em}\usebeamercolor[fg]{frametitle}\usebeamerfont{frametitle}\insertframetitle\par
+  \vskip0.8ex
+  {\color{navy}\hrule height 0.6pt}
+}
+\setbeamertemplate{footline}{%
+  \leavevmode\hspace*{\dimexpr 0.06\paperwidth\relax}%
+  \begin{minipage}[b]{0.88\paperwidth}
+  {\color{faint}\hrule height 0.4pt}\vskip0.8ex
+  {\fontsize{7pt}{8pt}\selectfont\color{mute}Dalsuna --- Sinkhole detection in UAV swarms\hfill
+  \insertframenumber\,/\,\inserttotalframenumber}\vskip1.6ex
+  \end{minipage}}
+\setbeamersize{text margin left=0.06\paperwidth,text margin right=0.06\paperwidth}
+\setbeamerfont{note page}{size=\small}
+\setbeamercolor{note page}{fg=ink,bg=white}
+\newcommand{\muted}[1]{{\color{mute}#1}}
+\newcommand{\atk}[1]{{\color{alert}#1}}
+\setbeamerfont{itemize/enumerate body}{size=\large}
+\setbeamerfont{description body}{size=\large}
+\setbeamerfont{description item}{size=\large}

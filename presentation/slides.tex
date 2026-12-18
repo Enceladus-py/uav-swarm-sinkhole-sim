@@ -1,0 +1,290 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usetheme{default}
+\usefonttheme{professionalfonts}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[scaled]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{booktabs,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.misc}
+\usepackage{theme}
+\ifdefined\shownotes
+  \usepackage{pgfpages}
+  \setbeamertemplate{note page}[plain]
+  \setbeameroption{show notes on second screen=bottom}
+\else
+  \setbeameroption{hide notes}
+\fi
+
+\title{Sinkhole Attack Detection in UAV Swarms\\via ML-DSA and Local Trust Models}
+\author{Berat Dalsuna}
+
+\begin{document}
+
+% 1 cover
+\begin{frame}[plain]
+  \vspace*{0.16\textheight}
+  {\color{navy}\bfseries\fontsize{20pt}{25pt}\selectfont Sinkhole Attack Detection in UAV Swarms\\via ML-DSA and Local Trust Models\par}
+  \vskip1.2ex {\color{navy}\hrule height 0.8pt}\vskip2ex
+  {\large CMPE 581 --- Term Project\par}
+  \vskip4ex
+  {\large\bfseries Berat Dalsuna\par}
+  \vskip0.6ex
+  \muted{Department of Computer Engineering\\Bo\u{g}azi\c{c}i University\\December 2026}
+  \note{Herkese merhaba. Ben Berat Dalsuna, bu da CMPE 581 dönem projem. Başlık uzun olduğu için kısa özetle başlayayım. Bir İHA sürüsü paketleri havadan yönlendiriyor ve ele geçirilmiş tek bir İHA tüm trafiği kendine çekip çöpe atabiliyor. Buna sinkhole saldırısı diyoruz. Size, post-kuantum imzaların neden tek başına yetmediğini, benim ne eklediğimi ve kısa bir canlı demoyu göstereceğim. Toplam süre yaklaşık on dakika. Hangi sonuçların hâlâ üretilmekte olduğunu da açıkça belirteceğim.}
+\end{frame}
+
+% 2 problem
+\begin{frame}{A valid signature does not prove honesty}
+  \begin{itemize}\setlength\itemsep{1.6ex}
+    \item Shor's algorithm breaks ECDSA
+    \item NIST FIPS 204 standardizes ML-DSA
+    \item A captured UAV keeps its valid keys
+    \item Its lies still verify
+  \end{itemize}
+  \vfill
+  {\large\color{navy}A signature shows \emph{who} sent a message,\\not \emph{how} that node behaves.\par}
+  \vspace{0.12\textheight}
+  \note{Asıl problem şu. İHA sürüleri uçan bir ad hoc ağ kuruyor ve her İHA diğerleri için paket aktarıyor. ECDSA gibi eliptik eğri imzaları kuantum bilgisayarda Shor algoritmasıyla kırılıyor. Bu yüzden NIST, kafes tabanlı bir alternatif olan ML-DSA'yı FIPS 204 ile standartlaştırdı. Güzel. Ama imza yalnızca mesajı kimin gönderdiğini söyler. Saldırgan bir İHA'yı ele geçirirse, o İHA geçerli anahtarlarını korur. Söylediği her şey, yalanları dahil, doğru imzalıdır. Yani kimlik doğrulama gerekli ama dürüstlüğü garanti etmiyor. Bu proje tam olarak bu boşlukla ilgili.}
+\end{frame}
+
+% 3 attack
+\begin{frame}{A signed lie pulls traffic in}
+  \centering
+  \begin{tikzpicture}[
+      n/.style={draw=navy,thick,minimum width=2.3cm,minimum height=0.95cm,font=\normalsize\bfseries,text=ink,fill=white},
+      a/.style={n,draw=alert,text=alert},
+      >={Stealth[length=2.6mm]}]
+    \node[n] (S) at (0,0) {Source};
+    \node[a] (A) at (5.2,1.6) {Attacker};
+    \node[n] (R) at (5.2,-1.6) {Honest relay};
+    \node[n] (G) at (10.4,0) {GCS};
+    % honest path
+    \draw[->,mute,thick,color=mute] (S) -- (R);
+    \draw[->,mute,thick,color=mute] (R) -- (G);
+    \node[font=\footnotesize,text=mute,anchor=north] at (5.2,-2.25) {honest path: loses to the forged route};
+    % forged RREP
+    \draw[->,alert,thick,dashed] ($(A.west)+(0,-0.25)$) -- ($(S.north)+(0.5,0)$);
+    \node[anchor=north west,align=left,font=\footnotesize,text=alert] at (2.7,0.85) {forged RREP, validly signed:\\hop count 1, dest seq $+100$};
+    % data
+    \draw[->,ink,thick] ($(S.north)+(-0.5,0)$) -- node[above,sloped,font=\footnotesize,text=ink,inner sep=2pt]{data} ($(A.west)+(0,0.25)$);
+    % drop
+    \draw[->,alert,thick] (A.east) -- ++(1.1,0) node[right,font=\footnotesize,text=alert,align=left]{dropped:\\black hole (all)\\grey hole ($p=0.5$)};
+  \end{tikzpicture}
+  \vskip1ex
+  {\small\muted{The attacker signs with its own valid key, so signature checks pass.}}
+  \note{Saldırının AODV'de nasıl çalıştığını anlatayım. AODV, talep üzerine çalışan bir yönlendirme protokolü. Bir düğüm rota istediğinde RREQ yayınlar. Saldırgan her isteğe sahte bir RREP ile cevap verir. Hedefe bir sıçrama uzaklıkta olduğunu söyler ve hedef sıra numarasına yüz ekler, böylece rota çok taze görünür. Komşular onu tercih eder. Saldırgan cevabı kendi geçerli anahtarıyla imzaladığı için imza kontrolü de geçer. Sonuçta trafik saldırgana akar. Saldırgan ya her şeyi düşürür, yani kara delik, ya da yarım olasılıkla düşürür, yani gri delik. Dürüst yol var ama kimse kullanmıyor.}
+\end{frame}
+
+% 4 RQs
+\begin{frame}{Three research questions}
+  \begin{description}\setlength\itemsep{2.4ex}
+    \item[RQ1] What does ML-DSA cost?\\ \muted{Compute and communication, versus ECDSA.}
+    \item[RQ2] What does it do to the network?\\ \muted{Delivery, latency, overhead at 0 to 20 m/s.}
+    \item[RQ3] Does it slow detection?\\ \muted{How fast is the sinkhole found and isolated?}
+  \end{description}
+  \note{Üç araştırma sorum var. RQ1: ML-DSA, klasik ECDSA'ya göre ne kadar hesaplama ve haberleşme yükü ekliyor? RQ2: İHA'lar farklı hızlarda hareket ederken bu yük paket teslim oranını, gecikmeyi ve yönlendirme yükünü nasıl değiştiriyor? RQ3 ise projenin iki yarısını birbirine bağlıyor: kriptografik gecikme güven modelini yavaşlatıyor mu, yani sinkhole düğümünü ne kadar çabuk tespit edip izole ediyoruz? RQ1 ve RQ2 post-kuantum güvenliğin bedelini soruyor. RQ3 ise bu bedeli güvenlik tepki süresiyle mi ödediğimizi soruyor.}
+\end{frame}
+
+% 5 architecture
+\begin{frame}{Defense in depth on every UAV}
+  \begin{columns}[c]
+    \begin{column}{0.32\textwidth}
+      \begin{itemize}\setlength\itemsep{1.4ex}
+        \item ML-DSA signs and verifies control messages
+        \item Watchdog overhears neighbors
+        \item Low trust: blacklist, reroute
+      \end{itemize}
+      \vskip3ex
+      {\color{navy}ML-DSA stops forgers.\\The trust model catches the insider.}
+    \end{column}
+    \begin{column}{0.66\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=1.1,transform shape,
+           b/.style={draw=navy,thick,text width=2.9cm,minimum height=1.2cm,align=center,font=\footnotesize,fill=white},
+          >={Stealth[length=2.4mm]},
+          l/.style={font=\footnotesize,text=mute}]
+        \node[b] (aodv) at (0,3.0) {\textbf{AODV daemon}\\sign on send,\\verify on receive};
+        \node[b] (wd) at (4.5,3.0) {\textbf{Trust watchdog}\\scores neighbors};
+        \node[b] (krn) at (0,0.9) {\textbf{Kernel routing}\\IP forwarding,\\data plane};
+        \node[b] (rad) at (4.5,0.9) {\textbf{wlan0 + mon0}\\802.11 radio,\\monitor};
+        \draw[->,thick,navy] (aodv) -- node[l,above]{} (krn) node[midway,left,l]{routes};
+        \draw[->,thick,navy] (krn) -- (rad) node[midway,below,l]{packets};
+        \draw[->,thick,navy] (rad) -- (wd) node[midway,right,l]{overheard};
+        \draw[->,thick,navy] (wd) -- (aodv) node[midway,above,l]{blacklist};
+        \draw[draw=navy,thin] (-1.9,-0.4) rectangle (6.4,4.2);
+        \node[l,anchor=south west] at (-1.9,-0.4) {\hspace{2pt}one UAV (same on all 16 nodes)};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+  \note{Bu mimari, her İHA'nın içinde aynı. AODV daemon'u kullanıcı alanında çalışır, gönderdiği her kontrol mesajını ML-DSA ile imzalar ve aldığı her mesajı doğrular. İmzalama sıçrama sıçrama yapılır, çünkü sıçrama sayısı her aktarımda değişir. Yanında güven watchdog'u var. Bir monitör arayüzünü dinler ve paketi verdiği komşunun onu gerçekten iletip iletmediğini duyar. Güven düşünce watchdog daemon'a o komşuyu kara listeye almasını söyler ve daemon çekirdek rotalarını değiştirir. Yani iki katman farklı şeyleri kapsıyor: ML-DSA dışarıdan sahte mesaj ve sahte kimlikleri durdurur, güven modeli ise geçerli anahtarları olan içerideki saldırganı yakalar.}
+\end{frame}
+
+% 6 trust
+\begin{frame}{Local trust model}
+  \begin{columns}[t]
+    \begin{column}{0.5\textwidth}
+      \muted{Per neighbor, per 1 s window}\vskip1ex
+      {\Large\color{navy}$T \leftarrow \alpha T + (1-\alpha)\,F/S$}\vskip1.5ex
+      {\small $\alpha=0.8,\ \theta=0.4,\ T_0=1$\\
+      $F$ forwarded, $S$ sent}
+      \vskip3ex
+      \textbf{Blacklist if $T<\theta$}
+      \begin{itemize}\small
+        \item 30 s, doubling on repeat
+        \item Probation restart at 0.5
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.5\textwidth}
+      \textbf{Gates against false blame}
+      \begin{itemize}\setlength\itemsep{1ex}
+        \item $\ge 3$ samples per window, $\ge 10$ cumulative
+        \item Overhearing confidence $\ge 0.75$
+        \item RSSI above $-88.5$ dBm
+        \item 3 s grace after a RERR
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \note{Güven modeli bilerek basit tutuldu. Her düğüm komşularını monitör arayüzünden izler. Her bir saniyelik pencerede S'yi, yani komşuya verdiği paket sayısını, ve F'yi, yani o komşunun ilettiğini gördüğü paket sayısını sayar. Güven değeri üstel olarak yumuşatılır: yeni güven, eskisinin yüzde sekseni artı son F bölü S'nin yüzde yirmisidir. Herkes bir ile başlar. Güven teta değerinin, yani 0,4'ün altına düşerse komşu kara listeye girer. Watchdog duymadığı bir çerçeveyi düşürülmüş paket sanabilir, bu yüzden kapılar var: yeterli örnek, yeterli dinleme güveni, sinyal gücü alt sınırı ve rota hatasından sonra üç saniyelik tolerans. Kara liste süreli: otuz saniye, tekrarda ikiye katlanıyor. Dönen düğüm 0,5 ile deneme süresinde yeniden başlar.}
+\end{frame}
+
+% 7 testbed
+\begin{frame}{Real signing in an emulated swarm}
+  \muted{Mininet-WiFi, user-space AODV, wmediumd patched so monitors overhear}\vskip3ex
+  \begin{columns}[T]
+  \begin{column}{0.55\textwidth}
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Nodes & 15 UAVs and 1 GCS \\
+    Area & 175 m square, 60 m range \\
+    Traffic & 3 CBR flows to the GCS \\
+    Speeds & 0, 5, 10, 20 m/s \\
+    Signatures & real ML-DSA (liboqs) \\
+    Matrix & 360 runs, 90 s each \\
+    \bottomrule
+  \end{tabular}
+  \end{column}
+  \end{columns}
+  \note{Şimdi test ortamı. Mininet-WiFi kullandım çünkü gerçek Linux ağ isim alanları çalıştırıyor. Böylece her emüle İHA'da gerçek liboqs ML-DSA kodunu çağırabiliyorum, maliyeti modellemek zorunda kalmıyorum. On altı isim alanı var: on beş İHA ve bir yer kontrol istasyonu, yüz yetmiş beş metrelik bir karede, altmış metre telsiz menziliyle. Yer istasyonuna üç sabit bit hızlı akış gidiyor. Hızlar sıfır, beş, on ve yirmi metre/saniye. Tüm matris doksan saniyelik üç yüz altmış koşudan oluşuyor. Kendi kullanıcı alanı AODV'mi yazdım ve kablosuz ortam emülatörünü, monitör arayüzleri unicast çerçeveleri duyabilsin diye yamaladım. Yoksa watchdog hiçbir şey göremezdi.}
+\end{frame}
+
+% 8 lesson
+\begin{frame}{Lesson: ground truth before tuning}
+  \begin{itemize}\setlength\itemsep{2ex}
+    \item 93\% of counted drops: sent, but not overheard
+    \item Rate adaptation: honest relays looked like droppers
+    \item Fix: fixed 6 Mbps and an RSSI gate
+    \item False-positive rate 0 in three static pilot runs
+  \end{itemize}
+  \vfill
+  {\large\color{navy}Diagnose first, then tune.\par}
+  \vspace{0.12\textheight}
+  \note{En çok hatırlamanızı istediğim ders bu. Başlangıçta watchdog'um dürüst aktarıcıları suçluyordu ve ben eşikleri ayarlayıp duruyordum. Sonra gerçek durumu, yani ground truth'u kaydettim. Yanlış pozitif çiftlerde saydığı düşürmelerin yüzde doksan üçü, aslında gönderilmiş ama gözlemci tarafından duyulmamış çerçevelerdi. Sebep: telsizin hız uyarlaması yakın komşulara yüksek hızda gönderiyordu, kırk ile elli yedi metre uzaktaki gözlemciler bunları duyamıyordu. Hızı sabitlemek için verdiğim komut sessizce başarısız olmuştu ve ben kontrol etmemiştim. Çözüm, sabit altı megabit hız artı sinyal gücü kapısıydı. Statik koşulardaki doğrulamada yanlış pozitif oranı sıfıra düştü. Ders: önce teşhis et, sonra ayarla.}
+\end{frame}
+
+% 9 cost
+\begin{frame}{Cost of a signature: size, not compute}
+  \centering
+  \renewcommand{\arraystretch}{1.3}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Scheme & Sig. (B) & Sign ($\mu$s) & Verify ($\mu$s) & Fragments \\
+    \midrule
+    ECDSA P-256 & 72 & 41.6 & 80.3 & 1 \\
+    ML-DSA-44 & 2420 & 62.0 & 29.1 & 2 \\
+    ML-DSA-65 & 3309 & 102.2 & 47.9 & 3 \\
+    ML-DSA-87 & 4627 & 125.6 & 70.4 & 4 \\
+    \bottomrule
+  \end{tabular}
+  \vskip2.5ex
+  {\color{navy}Every signed message splits into 2 to 4 IP fragments.}\\[0.8ex]
+  {\small\muted{Median over 3000 runs, 24-byte RREQ, 1500 B MTU. All operations well under 1 ms.}}
+  \note{Ağ matrisini çalıştırmadan önce imzaları emülasyon makinesinde ölçtüm. Tabloya bakın. ML-DSA doğrulaması her seviyede ECDSA'dan aslında daha hızlı, imzalama ise yalnızca bir buçuk ile üç kat yavaş. Hepsi bir milisaniyenin çok altında. Asıl fark boyutta. ECDSA yetmiş iki bayt veriyor. ML-DSA yirmi dört yüz ile kırk altı yüz bayt arası, dolayısıyla imzalı bir RREQ artık tek pakete sığmıyor ve iki, üç ya da dört IP parçasına bölünüyor. Bu ölçümden hipotezim, post-kuantum yönlendirme güvenliğinin ana maliyetinin hesaplama değil mesaj boyutu olduğu. Bunun ne kadar önemli olduğunu ağ matrisi gösterecek.}
+\end{frame}
+
+% 10 demo
+\begin{frame}{Live demo: log replay}
+  \muted{About 90 s. Real emulation runs in a terminal viewer; trust off (left), trust on (right).}\vskip3ex
+  {\large\bfseries Static drones}\\[0.6ex]
+  \texttt{demo/run\_demo.sh 0}\vskip2ex
+  {\large\bfseries Moving at 5 m/s}\\[0.6ex]
+  \texttt{demo/run\_demo.sh 5}\vskip3ex
+  \textbf{Watch for:} forged RREPs, trust bars falling under $\theta$, then the blacklist.
+  % \includegraphics[width=0.5\textwidth]{../demo/screenshot.png}
+  \note{Şimdi yaklaşık doksan saniyelik canlı demo. Bu, gerçek emülasyon koşularının terminal görüntüleyicide tekrar oynatılması. Sol tarafta güven kapalı, sağ tarafta güven açık, aynı koşu. İlk komut, hız sıfır: sabit İHA'lar. Saldırganın sahte RREP'ler gönderdiğine, trafiğin ona çekildiğine, sonra komşularının güven çubuklarının eşiğin altına düşüp kara listenin çıktığına bakın. Ne gördüğünüz konusunda dürüst olacağım, koşunun ilerleyen bir yerindeki bir yanlış pozitif dahil. İkinci komut, saniyede beş metre: İHA'lar hareket ediyor ve daha fazla komşu güven kaybettikçe kara liste yayılıyor. Şimdi terminale geçiyorum.}
+\end{frame}
+
+% 11 results overhead
+\begin{frame}{Results: overhead and delivery vs speed (RQ1, RQ2)}
+  \centering
+  \renewcommand{\arraystretch}{1.0}
+  \begin{tabular}{@{}l@{\hspace{1.2em}}rrrr@{\hspace{2em}}rrrr@{}}
+    \toprule
+    & \multicolumn{4}{c}{\textbf{PDR}} & \multicolumn{4}{c}{\textbf{Overhead (B/B)}} \\
+    m/s & 0 & 5 & 10 & 20 & 0 & 5 & 10 & 20 \\
+    \midrule
+    None      & .94 & .53 & .35 & .28 & .05 & .15 & .23 & .31 \\
+    ECDSA     & .95 & .51 & .35 & .26 & .20 & .58 & .84 & 1.25 \\
+    ML-DSA-44 & .95 & .46 & .29 & .20 & 5.0 & 15.6 & 24.4 & 36.0 \\
+    ML-DSA-65 & .95 & .44 & .29 & .19 & 6.9 & 22.5 & 32.5 & 52.7 \\
+    ML-DSA-87 & .92 & .41 & .20 & .18 & 10.5 & 36.2 & 204 & 75.2 \\
+    \bottomrule
+  \end{tabular}
+  \vskip0.8ex
+  {\color{navy}Overhead follows signature size; mobility dominates PDR.}\\[0.6ex]
+  {\small Median route discovery, static: 103 ms (none), 96 (ECDSA), 198 / 241 / 322 (ML-DSA-44 / 65 / 87)}\\[0.4ex]
+  {\small ML-DSA-87 at 10 m/s: mean 204, median 51 (one congestion collapse)}
+  \vskip0.8ex
+  {\small\muted{Means over 5 seeds, no attack, trust on. 95\% CIs are wide under mobility (up to $\pm$0.23 PDR); static overhead of ML-DSA $\pm$0.2 to 1.5.}}
+  \note{Tabloda saldırgansız durumda hıza göre teslim oranı ve yönlendirme yükü var; değerler beş tohumun ortalaması. Yük, teslim edilen her veri baytı başına harcanan kontrol baytı. Statik ağda imzasız yük 0,05, ECDSA 0,20, ML-DSA için ise 5, 7 ve 10,5 civarında; yani ECDSA'ya göre 25 ile 53 kat. Hız arttıkça değerler büyüyor. Yani maliyet hesaplamadan değil, imza boyutundan, yani parçalanmadan geliyor. Rota keşfi statik ağda ortanca 103 milisaniyeden, ML-DSA-87 ile 322 milisaniyeye uzuyor. ML-DSA-87'nin saniyede on metredeki ortalaması 204, ama ortancası 51: tek bir koşu, tohum 4, tıkanıklık çöküşüne uğradı. Keşifler başarısız olunca beş parçalı ML-DSA-87 mesajlarıyla RREQ seli artıyor, teslim oranı 0,04'e, yük 793'e çıkıyor. Bu koşuyu attım değil, imza boyutunun gerçek bir etkisi olarak bıraktım. Teslim oranında asıl belirleyici hareketlilik: imzasız bile 0,94'ten 0,28'e düşüyor. ECDSA imzasızdan 0,03'ten fazla ayrılmıyor. ML-DSA hareket altında 0,06 ile 0,15 daha düşük; tek tek güven aralıkları örtüşüyor ama tohum bazında eşleştirilmiş farklar hemen hepsinde aynı yönde.}
+\end{frame}
+
+% 12 results security
+\begin{frame}{Results: detection and false positives (RQ3)}
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}\setlength\itemsep{0.8ex}\small
+        \item \textbf{Median first detection 5.08 to 5.17 s} per mode (floor $0.8^4>\theta>0.8^5$)
+        \item Mobile tail: 42 of 200 runs $>$ 6 s (2, 3, 16, 21 at 0 to 20 m/s), max 72 s
+        \item Trust gain, static black hole: PDR 0.18 to 0.59
+        \item S4 vs S3 (static): 0.75 vs 0.63, not significant
+        \item No-attack FPR: mean $\le$ 0.010 per mode, max 0.135
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.60\textwidth}\centering
+      \includegraphics[height=0.5\textheight]{../paper/fig_pdr_attack.pdf}
+    \end{column}
+  \end{columns}
+  \vskip0.5ex
+  {\small\muted{Means over 5 seeds, 95\% CI bars. S1 plain; S2 plain, attack; S3 ECDSA + trust; S4 ML-DSA-65 + trust.}}
+  \note{Güvenlik tarafı, beş tohumun ortalamasıyla. Ortanca ilk tespit imza moduna göre 5,08 ile 5,17 saniye. Bu, güven modelinin tabanı: F bölü S sıfır olunca güven 0,8 üzeri k oluyor, 0,8 üzeri dört 0,41, eşik 0,4'ün üstünde, beşinci pencerede 0,33 ile eşiğin altına iniyor. Yani 5,1 saniye bir alt sınır ve ML-DSA'nın yükü ortanca tespiti geciktirmedi. Ama hareket altında bir kuyruk var: 200 saldırı koşusunun 42'sinde ilk tespit 6 saniyeden geç, hızlara göre 2, 3, 16 ve 21 koşu, en uzunu 72 saniye. Sebep yavaş model değil, kesilen gözlem: bir düğüm saldırgana dört pencere bakıyor, güven 0,41'de eşiğin hemen üstünde, bağlantı kopuyor, saldırgan on saniye sonra yeniden komşu oluyor ve güven sıfırlanmadığı için beşinci pencerede kara listeye alınıyor. Saldırgansız yanlış pozitif oranı her modda ortalama 0,010'un altında, en yüksek tek koşu 0,135. Güvenin faydası statik kara delikte net: teslim oranı 0,18'den 0,59'a çıkıyor, ama tohum 1'de kazanç yok; bu, RSSI kapısının kör noktasıyla açıklanıyor. Harekette kazanç küçük. Grafikte S4, S3'ten statikte 0,75'e karşı 0,63, ama fark anlamlı değil, hareketle de kayboluyor. ML-DSA'nın statikte saldırgan payını düşürmesi tek tek karşılaştırmada anlamlı değil ve ML-DSA tohumlar arasında daha az oynuyor; bunu bir fayda olarak sunmuyorum.}
+\end{frame}
+
+% 13 limits
+\begin{frame}{Limitations}
+  \begin{itemize}\setlength\itemsep{1.5ex}
+    \item Emulated radios, not real UAV hardware
+    \item Simplified AODV: no local repair or buffering
+    \item One attacker, no collusion
+    \item False-positive cascades after blacklisting
+    \item GCS at the edge: random-waypoint coverage gaps
+    \item Host CPU faster than a UAV computer
+  \end{itemize}
+  \note{Sınırlılıkları açıkça söyleyeyim. Bunlar gerçek İHA değil, emüle telsizler ve basit bir log-mesafe kanalı. AODV'm sadeleştirilmiş: yerel onarım ve tamponlama yok, bu yüzden mutlak teslim oranları tam gerçekleştirimlerle karşılaştırılamaz. Tek saldırgan var, işbirliği yok. Ana makine işlemcisi bir İHA yardımcı bilgisayarından hızlı, dolayısıyla kripto süreleri yalnızca yol göstericidir. İki konu özellikle önemli. Birincisi yanlış pozitif zincirleri: saldırganı yeni kara listeye almış dürüst bir aktarıcının bir an rotası kalmaz ve yukarısındaki komşu onu suçlar. Tolerans süresi bunu azaltıyor ama ortadan kaldırmıyor. İkincisi, yer istasyonu kenarda ve rastgele waypoint hareketiyle bazen herkesin menzilinin dışında kalıyor. O aralıklardaki sıfır teslim, güven modelinin değil geometrinin sonucu.}
+\end{frame}
+
+% 14 takeaways
+\begin{frame}{Takeaways}
+  \begin{enumerate}\setlength\itemsep{2.2ex}
+    \item A signature proves who, not behavior: add a local trust model
+    \item ML-DSA costs size, not compute: 2 to 4 fragments per message
+    \item Median first detection 5.1 to 5.2 s whatever the signature, with a mobile tail ($>$ 6 s in 42 of 200 runs); ML-DSA costs overhead (25 to 53$\times$ ECDSA), not significant PDR under attack
+  \end{enumerate}
+  \vfill
+  {\Large\color{navy}Questions?\par}
+  \vspace{0.12\textheight}
+  \note{Kapatırken üç çıkarım. Bir: post-kuantum imza mesajı kimin gönderdiğini kanıtlar, o düğümün nasıl davrandığını değil. Bu yüzden kimliği doğrulanmış bir içeriden saldırgan davranışsal bir savunma, burada yerel bir güven modeli gerektirir. İki: ölçüme göre ML-DSA'nın maliyeti hesaplama değil imza boyutu, bu da her kontrol mesajını iki ile dört pakete bölüyor. Üç: ortanca ilk tespit, imza modundan bağımsız olarak 5,1 ile 5,2 saniye; imza yükü tespiti geciktirmedi. Hareket altında ise bir kuyruk var, 200 koşunun 42'sinde 6 saniyeden geç. ML-DSA'nın bedeli, statik ağda ECDSA'nın 25 ile 53 katı yük; saldırı altında teslim oranında ise ECDSA'ya göre anlamlı bir fark ölçmedik. Sonuçlar beş tohumun ortalamasıdır. Teşekkür ederim, sorularınızı almaktan memnuniyet duyarım.}
+\end{frame}
+
+\end{document}
